@@ -1,0 +1,22 @@
+# BMW's SDK - extract it from your own head unit, NEVER commit it
+oap-sdk
+# build output - every package contains BMW's SDK, don't publish it
+dist/
+*.mgu
+*.tgz
+# keys, local stuff
+*.pem
+*.key
+id_rsa*
+*.cod
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+/preview/
+.claude/
+kit/renderd/build/
+kit/tools/.font-cache/
+/backups/
+*.log
