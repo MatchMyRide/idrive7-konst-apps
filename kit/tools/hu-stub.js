@@ -86,6 +86,7 @@ function headUnit(stage, o) {
         onTab(fn) { display.onTab = fn; },
         // as kit/mgu.js: the kit's own screen (tabs, page buttons, sheets, scrolling) where the renderer has the app
         onTap(fn) { display.onTap = fn; },
+        onTouch(fn) { display.onTouch = fn; },
         sheet: (sh) => display.openSheet(sh),
         // as mgu.js: the app's own rows at the bottom of the drawn settings
         settingsRow(row) { if (row && row.label) hu.settingsRows.push(row); },
@@ -104,6 +105,30 @@ function headUnit(stage, o) {
                 loop: (fps, fn) => { hu.widgetFn = fn; },
             } : null,
     };
+
+    // as mgu.js: Stop all and Settings history at the settings' top and bottom, the red strip while Stop all is on
+    // (kitpages.js kitRows; a kit without them, an older app, gets neither)
+    if (live) {
+        try {
+            const kitpages = require(path.join(kitDir, 'kitpages'));
+            const { Panic } = require(path.join(kitDir, 'panic'));
+            if (kitpages.kitRows) {
+                // (the PC's temp folder: /tmp is the car's, and on Windows it may not exist)
+                if (!process.env.MGU_PANIC_DIR) process.env.MGU_PANIC_DIR = require('os').tmpdir();
+                const panic = hu.panic = new Panic(spec.id), fns = [];
+                const kr = kitpages.kitRows({ panic, saved: () => settings });
+                ctx.kitFirstRows = kr.first;
+                ctx.kitRows = kr.rows;
+                ctx.onPanic = (fn) => { fns.push(fn); if (panic.on) { try { fn(true, panic.by); } catch (e) { log.error('stop all', e); } } };
+                panic.watch((on, by) => fns.forEach((fn) => { try { fn(on, by); } catch (e) { log.error('stop all', e); } }));
+                const image = ui.image;
+                ui.image = (name, cv, cell) => {
+                    if (panic.on && cv && typeof cv.roundRect === 'function') kitpages.banner(cv, themeFn(), { by: panic.by, resume: () => panic.set(false) });
+                    return image(name, cv, cell);
+                };
+            }
+        } catch (e) { log.warn('kit rows: ' + e); }
+    }
 
     hu.start = () => {
         const realLoad = Module._load;
@@ -128,7 +153,9 @@ function headUnit(stage, o) {
 function wireSettings(src, kitDir, spec, rows) {
     const m = src.match(/function wireSettings[\s\S]*?\n}\n/);
     if (!m) return () => {};
-    return new Function('listSheet', 'SPEC', 'settingsRows', m[0] + '\nreturn wireSettings;')(require(path.join(kitDir, 'sheet')).listSheet, spec, rows || []);
+    // (its QR log row: the app's log as mgu.js keeps it, in the data folder, the emulator's working folder)
+    return new Function('listSheet', 'SPEC', 'settingsRows', 'qrLogSheet', 'LOG_FILE', m[0] + '\nreturn wireSettings;')(
+        require(path.join(kitDir, 'sheet')).listSheet, spec, rows || [], require(path.join(kitDir, 'qrlog')).qrLogSheet, path.join(process.cwd(), spec.id + '.log'));
 }
 
 /**

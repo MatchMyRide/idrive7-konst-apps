@@ -9,8 +9,9 @@ LOCALES = ROOT / 'kit/runtime/locales'
 
 
 def normalize_language(language):
-    """Accept regional Korean CLI tags while keeping one catalog/package identity."""
-    return 'ko' if language.lower().replace('_', '-') in ('ko', 'ko-kr') else language
+    """Accept regional Korean and Spanish CLI tags while keeping one catalog/package identity."""
+    tag = language.lower().replace('_', '-')
+    return 'ko' if tag in ('ko', 'ko-kr') else 'es' if tag in ('es', 'es-es') else language
 
 
 def credit(language):
@@ -31,6 +32,16 @@ def zh_credit():
 
 def languages():
     return ['en'] + sorted(p.stem for p in LOCALES.glob('*.json') if p.stem != 'en')
+
+
+def discover_hmi_locales():
+    """Discover shared BMW locale descriptors with a corresponding translation catalog."""
+    descriptors = ROOT / 'kit/localization/hmi-locales'
+    return {
+        path.stem: json.loads(path.read_text(encoding='utf-8'))
+        for path in sorted(descriptors.glob('*.json'))
+        if (LOCALES / path.name).is_file()
+    }
 
 
 def load_locale(language):
@@ -55,6 +66,8 @@ def localize_spec(spec, language):
     s = copy.deepcopy(spec)
     s['version'] = package_version(s['version'], language)
     s['title'] = text(s['title'], words)
+    if language == 'zh-CN' and isinstance(s.get('startWidget'), dict) and 'name' in s['startWidget']:
+        s['startWidget']['name'] = text(s['startWidget']['name'], words)
     for screen in s.get('screens', []):
         if 'title' in screen:
             screen['title'] = text(screen['title'], words)

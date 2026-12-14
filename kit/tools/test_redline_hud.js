@@ -185,6 +185,15 @@ ok(c.every((q) => !q.shift && !q.limiter), 'no rpm: nothing lit');
     ['PHEV_SPORT_STANDARD', 'sport'], ['BOOST', 'sport'], ['PHEV_HYBRID_STANDARD', 'hybrid'], ['PHEV_HYBRID_ECO', 'hybrid'],
     ['PHEV_ELECTRIC_STANDARD', 'hybrid'], [null, null], [undefined, null], ['', null]]
     .forEach((c) => ok(Hud.driveModeOf(c[0]) === c[1], 'driving mode ' + JSON.stringify(c[0]) + ' -> ' + Hud.driveModeOf(c[0]) + ', not ' + c[1]));
+// Legacy M Setup engine mode uses 1 for Comfort and 4 for the dark display.
+[[1, 'comfort'], ['KOMFORT', 'comfort'], [{ name: 'SPORT' }, 'sport'], [2, 'sport'],
+    [{ value: 3 }, 'sport'], ['SPORT_PLUS', 'sport'], [4, null], [0, null], [undefined, null]]
+    .forEach(([raw, expected]) => ok(Hud.mSetupEngineModeOf(raw) === expected,
+        'M Setup engine mode ' + JSON.stringify(raw) + ' -> ' + expected));
+// M Setup's engine mode and the driving mode: whichever changed last
+ok(Hud.latestMode('comfort', 200, 'sport', 100) === 'comfort', 'M Setup changed last: its mode');
+ok(Hud.latestMode('comfort', 100, 'sport', 200) === 'sport', 'the driving mode changed last (M1 / M2, the mode button): its mode');
+ok(Hud.latestMode(null, 0, 'eco', 100) === 'eco' && Hud.latestMode('sport', 100, null, 0) === 'sport' && Hud.latestMode(null, 0, null, 0) === null, 'either alone');
 
 /* ---------- a plug-in hybrid's Hybrid / Electric modes: their own setup, once the car is known to be a hybrid ---------- */
 {
@@ -676,7 +685,7 @@ const labels = (items) => items.map((r) => r.label).join(',');
     ok(st.seen() && sv.hudTyresSeen === true, 'the first real pressure: hudTyresSeen set');
     // the HUD looks page: the TYRES tab and the Tyres readout switch only with tyres
     const mainSrc = fs.readFileSync(path.join(APP, 'main.js'), 'utf8');
-    ok(/tyres\.seen\(\) \? \[\['tyres', 'TYRES'\]\]/.test(mainSrc) && /tyres\.seen\(\) \? \[\['Tyres', o\.tyres/.test(mainSrc), 'HUD looks: TYRES tab and Tyres switch only once tyres came');
+    ok(/tyres\.seen\(\) \? \[\['tyres', 'Tyres'\]\]/.test(mainSrc) && /tyres\.seen\(\) \? \[\['Tyres', o\.tyres/.test(mainSrc), 'HUD looks: TYRES tab and Tyres switch only once tyres came');
     ok(/tyres\.seen\(\) \? 'Tyre sensors' : 'No tyre sensors'/.test(mainSrc) && /electrical\.hybrid\(\) \? ' hybrid' : ' car'/.test(mainSrc), 'Learned page: the car (Petrol car, Diesel hybrid ...) and whether it has tyre sensors');
 
     // the widget (200 x 76, the directions' size): every part on and off, every unit, Normal and Clearer, °C and °F
@@ -756,6 +765,12 @@ function electricalChecks() {
     // never another app's files: no /tmp, no file reads
     const src = fs.readFileSync(path.join(APP, 'electrical.js'), 'utf8');
     ok(!/\/tmp|require\('fs'\)|readFile/.test(src), 'electrical: reads the car, never another app\'s files');
+
+    // the power read rate (setting hvPowerRate, Advanced): 1, 2 or 4 a second, 2 unless set, a change counted at the next turn
+    const rateOf = (v) => new Electrical({ log: { info() {}, warn() {} }, settings: { get: (k) => (k === 'hvPowerRate' ? v : undefined) } }, () => null).pollMs();
+    ok(rateOf(1) === 1000 && rateOf(2) === 500 && rateOf(4) === 250 && rateOf(undefined) === 500 && rateOf(10) === 500 && rateOf('x') === 500, 'electrical: power reads 1, 2 or 4 a second, else 2');
+    const rs = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8')).settings.find((x) => x.key === 'hvPowerRate');
+    ok(rs && rs.default === 2 && rs.steps.join() === '1,2,4' && rs.when.advanced && rs.when.hudHybridSeen, 'electrical: the setting, Advanced, 2 a second by default, only with a hybrid battery');
 
     // decoders
     const D = Electrical.decode;
@@ -976,15 +991,15 @@ function electricalChecks() {
             linkP2.physical = function () { const x = physP.apply(this, arguments); if (!/DD/.test(this.asked[this.asked.length - 1])) clock += 1000; return x; };
             const k = mk(settingsFake({ hudHybridSeen: true }), linkP2);
             k.want = { v12: true, hvKw: true, hvSoc: false };
-            const turns = [], fresh = [];
+            const turns = [], fresh = [], NV = Electrical.V12.length;     // the search: one turn per 12 V candidate
             let c = Promise.resolve();
-            for (let i = 0; i < 10; i++) {
+            for (let i = 0; i < NV + 1; i++) {
                 c = c.then(() => { const n = linkP2.asked.length; return k._turn().then(() => { turns.push(linkP2.asked.slice(n)); fresh.push(k.value().hvKw !== null); clock += 100; }); });
             }
             return c.then(() => {
                 const v12n = turns.map((x) => x.filter((key) => !/DD/.test(key)).length);
-                ok(turns.slice(0, 9).every((x) => x[0] === '7:DDB4' && x[1] === '7:DD69'), 'search: the power read first every turn (' + turns.map((x) => x.join(' ')).join(' | ') + ')');
-                ok(v12n.slice(0, 9).every((n) => n === 1) && fresh.every(Boolean), 'search: 1 candidate a turn, the power fresh after each (' + v12n.join() + ' / ' + fresh.join() + ')');
+                ok(turns.slice(0, NV).every((x) => x[0] === '7:DDB4' && x[1] === '7:DD69'), 'search: the power read first every turn (' + turns.map((x) => x.join(' ')).join(' | ') + ')');
+                ok(v12n.slice(0, NV).every((n) => n === 1) && fresh.every(Boolean), 'search: 1 candidate a turn, the power fresh after each (' + v12n.join() + ' / ' + fresh.join() + ')');
                 ok(k.fails.v12 === 1, 'search: one failure for the whole search, not one a turn (' + k.fails.v12 + ')');
             });
         }).then(() => {

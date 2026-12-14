@@ -51,7 +51,7 @@ const net = require('net');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn, fork, spawnSync } = require('child_process');
+const { spawn, fork } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const WEB = path.join(ROOT, 'kit', 'emu', 'web');
@@ -68,10 +68,12 @@ const listApps = () => fs.readdirSync(path.join(ROOT, 'apps')).filter((d) => fs.
 const appTitles = () => listApps().reduce((o, id) => { try { o[id] = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', id, 'app.json'), 'utf8')).title || id; } catch (e) { o[id] = id; } return o; }, {});
 let appId = args[0];
 if (!appId || listApps().indexOf(appId) < 0) { console.error('usage: node kit/tools/emu.js <app> [--port 8077] [--bg file.png] [--no-touch]\napps: ' + listApps().join(' ')); process.exit(2); }
-// (a short path: Unix socket paths are limited to ~104 bytes)
-const SOCK = process.platform === 'win32'
-    ? '\\\\.\\pipe\\mgu-emu-' + process.pid
-    : path.join(os.tmpdir(), 'mgu-emu-' + process.pid + '.sock');
+// The Python on Windows is `python` (python.org) or the `py` launcher; `python3` is often only the Store stub.
+const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
+// (a short path: Unix socket paths are limited to ~104 bytes). On Windows, Node's net server cannot
+// listen on a file path (EACCES): there the same protocol goes over a named pipe.
+const SOCK = process.platform === 'win32' ? '\\\\.\\pipe\\mgu-emu-' + process.pid
+  : path.join(os.tmpdir(), 'mgu-emu-' + process.pid + '.sock');
 const MAX_MSG = 24 << 20;                       // a bigger message ends the connection (PROTOCOL.md "Framing")
 const PAGE_BEHIND = 8 << 20, PAGE_GONE = 64 << 20;   // bytes queued to a page: frames wait for it / it is closed
 
@@ -606,14 +608,6 @@ function unlockBuild() {
     App.lock = null;
     if (f) try { if (fs.readFileSync(f, 'utf8') === String(process.pid)) fs.unlinkSync(f); } catch (e) { /* gone */ }
 }
-// Windows ships 'python' (its 'python3' is often a broken Store alias); Mac/Linux use 'python3'.
-const PY = (() => {
-    for (const c of [process.env.EMU_PYTHON, 'python3', 'python']) {
-        if (!c) continue;
-        try { if (spawnSync(c, ['--version'], { stdio: 'ignore' }).status === 0) return c; } catch (e) { /* try next */ }
-    }
-    return 'python3';
-})();
 function build() {
     // (also not while a new app loads its modules from dist/: the build would rewrite them under it)
     if (App.building || App.loading) { App.again = true; return; }
@@ -628,9 +622,7 @@ function build() {
     App.waiting = null;
     setStatus('building');
     let outText = '';
-    const buildArgs = [path.join(ROOT, 'kit', 'tools', 'build.py'), id];
-    if (!fs.existsSync(path.join(ROOT, 'oap-sdk'))) buildArgs.push('--preview-only');
-    const p = App.building = spawn(PY, buildArgs, { cwd: ROOT });
+    const p = App.building = spawn(PYTHON, [path.join(ROOT, 'kit', 'tools', 'build.py'), id], { cwd: ROOT });
     p.stdout.on('data', (d) => { outText += d; });
     p.stderr.on('data', (d) => { outText += d; });
     p.on('error', (e) => { outText += String(e); });
